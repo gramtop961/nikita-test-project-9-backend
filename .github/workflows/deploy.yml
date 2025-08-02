@@ -1,0 +1,66 @@
+name: Deploy Backend to Azure
+
+on:
+  push:
+    branches:
+      - main
+      - deployment
+  workflow_dispatch:
+
+env:
+  NODE_VERSION: '18'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ env.NODE_VERSION }}
+        cache: 'npm'
+        cache-dependency-path: 'package-lock.json'
+
+    - name: Install dependencies
+      run: npm ci --no-workspaces
+
+    - name: Build application
+      run: npm run build
+      env:
+        COSMOS_CONNECTION_STRING: ${{ secrets.COSMOS_CONNECTION_STRING }}
+        FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+        PORT: 8080
+
+    - name: Create deployment package
+      run: |
+        mkdir -p deploy
+        cp -r dist deploy/
+        cp package.json deploy/
+        cp package-lock.json deploy/
+        cp web.config deploy/
+        cp .deployment deploy/
+        cp server.js deploy/
+        cp -r node_modules deploy/
+
+    - name: Login to Azure
+      uses: azure/login@v1
+      with:
+        creds: ${{ secrets.AZURE_CREDENTIALS }}
+        auth-type: SERVICE_PRINCIPAL
+
+    - name: Configure Azure Web App settings
+      uses: azure/CLI@v1
+      with:
+        inlineScript: |
+          az webapp config appsettings set --name ${{ secrets.AZURE_BACKEND_APP_NAME }} --resource-group ${{ secrets.AZURE_RESOURCE_GROUP }} --settings COSMOS_CONNECTION_STRING="${{ secrets.COSMOS_CONNECTION_STRING }}" FRONTEND_URL="${{ secrets.FRONTEND_URL }}" PORT=8080 NODE_ENV=production WEBSITE_NODE_DEFAULT_VERSION="~18" SCM_DO_BUILD_DURING_DEPLOYMENT=false
+
+    - name: Deploy to Azure Web App
+      uses: azure/webapps-deploy@v2
+      with:
+        app-name: ${{ secrets.AZURE_BACKEND_APP_NAME }}
+        publish-profile: ${{ secrets.AZURE_BACKEND_PUBLISH_PROFILE }}
+        package: ./deploy 
